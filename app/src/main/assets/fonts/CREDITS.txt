@@ -1,0 +1,3 @@
+vcr_osd_mono.ttf — "VCR OSD Mono" 1.001 by Riciery Leal (MrManet), 2015.
+Downloaded from dafont.com (https://www.dafont.com/vcr-osd-mono.font), listed as 100% free.
+cmunvt.ttf — CMU Typewriter Text (Computer Modern Unicode), SIL Open Font License; the EtherCam firmware's font.
