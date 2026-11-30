@@ -39,7 +39,7 @@ M.white_balance = {
 M.default_wb = 1           -- index in the list above
 
 -- shutter presets (1/x s) after AUTO; with one set, ISO follows the picture
-M.shutters = { 24, 60, 120 }
+M.shutters = { 24, 48, 60, 120 }   -- 48: the 180-degree shutter at 24p
 
 ---------------------------------------------------------------- helpers
 local floor, max, min = math.floor, math.max, math.min

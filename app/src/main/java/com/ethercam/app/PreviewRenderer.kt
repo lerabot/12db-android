@@ -59,6 +59,23 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
         measure = Measure(x0, y0, x1, y1, cb); view.requestRender()
     }
 
+    /* sequence recording: at the times the grab asks for, the frame is also
+     * rendered with the look into an offscreen buffer at the grab's size,
+     * turned `turns` quarter turns counter-clockwise from the preview picture,
+     * and read back (RGBA, GL rows bottom-up) */
+    interface FrameGrab {
+        val w: Int; val h: Int; val turns: Int
+        val grain: Int; val grainVideo: Boolean       /* the stills' grain, done here (GRAIN_FS) */
+        fun due(tsNs: Long): Boolean
+        fun buffer(): ByteBuffer?                     /* null: all busy, frame dropped */
+        fun frame(buf: ByteBuffer, tsNs: Long)
+    }
+    @Volatile var grab: FrameGrab? = null
+    private class Target(val fbo: Int, val tex: Int, val w: Int, val h: Int)
+    private var lookT: Target? = null; private var grainT: Target? = null
+    private var grainProg = 0; private var grainTex = 0; private var grainFor = -1
+    private val rnd = java.util.Random()
+
     @Volatile private var baseBri = 0f
     fun setLook(l: Look, bSat: Float, bCon: Float, bBri: Float = 0f) {
         if (l !== look) lookDirty = true
@@ -96,6 +113,7 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex)
         texParams(GLES20.GL_TEXTURE_2D, GLES20.GL_NEAREST)
         lookDirty = true
+        lookT = null; grainT = null; grainProg = 0; grainTex = 0; grainFor = -1   /* new context: all gone */
         prog = program(VS, FS)
         aPos = GLES20.glGetAttribLocation(prog, "aPos"); aUv = GLES20.glGetAttribLocation(prog, "aUv")
         uSt = GLES20.glGetUniformLocation(prog, "uSt")
@@ -149,6 +167,32 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glEnableVertexAttribArray(aUv)
 
+        grab?.let { g ->
+            if (g.due(tex.timestamp)) g.buffer()?.let { buf ->
+                val lt = target(lookT, g.w, g.h).also { lookT = it }
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, lt.fbo)
+                GLES20.glViewport(0, 0, g.w, g.h)
+                GLES20.glUniform1f(uRaw, 0f)
+                GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 0, uvTurned(rotation, g.turns))
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                if (g.grain > 0) {                                  /* second pass: grain */
+                    val gt = target(grainT, g.w, g.h).also { grainT = it }
+                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, gt.fbo)
+                    drawGrain(lt, g.grain, g.grainVideo)
+                }
+                buf.position(0)
+                GLES20.glReadPixels(0, 0, g.w, g.h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, viewW, viewH)
+                if (g.grain > 0) {                                  /* back to the look program */
+                    GLES20.glUseProgram(prog)
+                    GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, QUAD)
+                    GLES20.glEnableVertexAttribArray(aPos); GLES20.glEnableVertexAttribArray(aUv)
+                }
+                g.frame(buf, tex.timestamp)
+            }
+        }
+
         measure?.let { m ->                       /* raw region -> 16x16 corner -> read back */
             measure = null
             GLES20.glViewport(0, 0, 16, 16)
@@ -179,18 +223,103 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
     private fun uvFor(deg: Int, x0: Float = 0f, y0: Float = 0f, x1: Float = 1f, y1: Float = 1f): FloatBuffer {
         val d = floatArrayOf(x0, y0, x1, y0, x0, y1, x1, y1)
         val o = FloatArray(8)
+        for (i in 0 until 4) toBuffer(deg, d[i * 2], d[i * 2 + 1], o, i * 2)
+        return fb(o)
+    }
+    private fun toBuffer(deg: Int, x: Float, y: Float, o: FloatArray, at: Int) {
+        when (((deg % 360) + 360) % 360) {
+            /* (the ST matrix flips y, which mirrors the turn direction —
+             * verified on a Pixel 9a: sensor 90 deg) */
+            90 -> { o[at] = y; o[at + 1] = 1 - x }
+            180 -> { o[at] = 1 - x; o[at + 1] = 1 - y }
+            270 -> { o[at] = 1 - y; o[at + 1] = x }
+            else -> { o[at] = x; o[at + 1] = y }
+        }
+    }
+    /* the whole picture turned `turns` quarter turns counter-clockwise:
+     * output uv -> display uv -> buffer uv */
+    private fun uvTurned(deg: Int, turns: Int): FloatBuffer {
+        val q = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
+        val o = FloatArray(8)
         for (i in 0 until 4) {
-            val x = d[i * 2]; val y = d[i * 2 + 1]
-            when (((deg % 360) + 360) % 360) {
-                /* (the ST matrix flips y, which mirrors the turn direction —
-                 * verified on a Pixel 9a: sensor 90 deg) */
-                90 -> { o[i * 2] = y; o[i * 2 + 1] = 1 - x }
-                180 -> { o[i * 2] = 1 - x; o[i * 2 + 1] = 1 - y }
-                270 -> { o[i * 2] = 1 - y; o[i * 2 + 1] = x }
-                else -> { o[i * 2] = x; o[i * 2 + 1] = y }
+            val x = q[i * 2]; val y = q[i * 2 + 1]
+            when (turns and 3) {
+                1 -> toBuffer(deg, y, 1 - x, o, i * 2)
+                2 -> toBuffer(deg, 1 - x, 1 - y, o, i * 2)
+                3 -> toBuffer(deg, 1 - y, x, o, i * 2)
+                else -> toBuffer(deg, x, y, o, i * 2)
             }
         }
         return fb(o)
+    }
+
+    /** GL thread, before recording starts: buffers, grain shader and table
+     * ready, so the first recorded frames aren't spent setting them up */
+    fun prepare(g: FrameGrab) = view.queueEvent {
+        lookT = target(lookT, g.w, g.h)
+        if (g.grain > 0) {
+            grainT = target(grainT, g.w, g.h)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, grainT!!.fbo)
+            drawGrain(lookT!!, g.grain, g.grainVideo)               /* compiles + uploads the table */
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            if (prog != 0) GLES20.glUseProgram(prog)
+        }
+    }
+
+    private fun target(old: Target?, w: Int, h: Int): Target {
+        if (old != null && old.w == w && old.h == h) return old
+        if (old != null) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(old.fbo), 0); GLES20.glDeleteTextures(1, intArrayOf(old.tex), 0)
+        }
+        val t = IntArray(1); GLES20.glGenTextures(1, t, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)                   /* keep units 0/1 (camera, LUT) bound */
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+        texParams(GLES20.GL_TEXTURE_2D, GLES20.GL_NEAREST)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f[0])
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, t[0], 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        return Target(f[0], t[0], w, h)
+    }
+
+    /** the stills' grain (Noise: same table, same video-noise rules), made at
+     * twice the size and averaged 2x2: what a 2x-upscaled still looks like
+     * when seen at this size. Input: the look target; output: bound FBO. */
+    private fun drawGrain(src: Target, intensity: Int, video: Boolean) {
+        if (grainProg == 0) grainProg = program(GRAIN_VS, GRAIN_FS)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        if (grainTex == 0) { val t = IntArray(1); GLES20.glGenTextures(1, t, 0); grainTex = t[0] }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, grainTex)
+        if (grainFor != intensity) {                                 /* table -> bytes (v + 128) */
+            val tab = Noise.table(intensity)
+            val b = ByteBuffer.allocateDirect(tab.size)
+            for (v in tab) b.put((v + 128).toByte())
+            b.position(0)
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, 1024, 1024, 0,
+                GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, b)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+            grainFor = intensity
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, src.tex)
+        GLES20.glUseProgram(grainProg)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(grainProg, "uImg"), 2)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(grainProg, "uGrain"), 3)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(grainProg, "uVideo"), if (video) 1f else 0f)
+        for (k in 0..3) GLES20.glUniform2f(GLES20.glGetUniformLocation(grainProg, "uOff$k"),
+            rnd.nextInt(1024).toFloat(), rnd.nextInt(1024).toFloat())   /* fresh grain every frame */
+        val pos = GLES20.glGetAttribLocation(grainProg, "aPos")
+        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, QUAD)
+        GLES20.glEnableVertexAttribArray(pos)
+        GLES20.glViewport(0, 0, src.w, src.h)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     private fun texParams(target: Int, filter: Int) {
@@ -228,6 +357,43 @@ varying vec2 vTex;
 void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
     vTex = (uSt * vec4(aUv, 0.0, 1.0)).xy;
+}"""
+        private const val GRAIN_VS = """
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); vUv = aPos * 0.5 + 0.5; }"""
+        /* Noise.applyRow on a 2x grid, 2x2 averaged. Table texel = value + 128.
+         * Film: one value on R, G, B. Video: luma noise + quarter-strength
+         * per-channel chroma, weighted to the shadows (1 - 0.65 t^2). */
+        private const val GRAIN_FS = """
+precision highp float;
+uniform sampler2D uImg;
+uniform sampler2D uGrain;
+uniform vec2 uOff0, uOff1, uOff2, uOff3;
+uniform float uVideo;
+varying vec2 vUv;
+float G(vec2 p, vec2 off) {
+    vec2 q = mod(p + off, 1024.0);
+    return floor(texture2D(uGrain, (q + 0.5) / 1024.0).r * 255.0 + 0.5) - 128.0;
+}
+void main() {
+    vec3 c = texture2D(uImg, vUv).rgb;
+    vec2 base = floor(gl_FragCoord.xy) * 2.0;
+    float t = dot(c, vec3(0.299, 0.587, 0.114));
+    float wt = 1.0 - 0.65 * t * t;
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+        vec2 p = base + vec2(float(i - (i / 2) * 2), float(i / 2));
+        vec3 n;
+        if (uVideo > 0.5) {
+            float nl = G(p, uOff0);
+            n = (vec3(nl) + vec3(G(p, uOff1), G(p, uOff2), G(p, uOff3)) * 0.25) * wt;
+        } else {
+            n = vec3(G(p, uOff0));
+        }
+        acc += clamp(c + n / 255.0, 0.0, 1.0);
+    }
+    gl_FragColor = vec4(acc * 0.25, 1.0);
 }"""
         /* LookMath.apply, on the GPU */
         private const val FS = """

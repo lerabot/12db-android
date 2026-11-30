@@ -24,6 +24,8 @@
 --   cam.setting("shutter", n)  (0 = auto, n = n-th preset)   cam.white_set()  (MWB: centre -> white)
 --   cam.focus()  (centre)  cam.focus(x, y)  (screen point: focus + exposure there)
 --   cam.view_last()  cam.toast("text")  cam.reset_scripts()  (restore shipped scripts)
+--   cam.seq_start()  cam.seq_stop()  (burst while the red button is held)
+--   cam.setting("seq_mode", "PHOTO" | "VIDEO")  cam.setting("seq_fps", n)  (global, not per look)
 --
 -- s (state): w h, preview {x y w h}, filter, filter_index, filter_count,
 --   filters {names}, wb, saving, shots, has_photo, time, shot_time,
@@ -36,7 +38,10 @@
 --   wb_mode ("auto" "3200" "5600" "manual"), wb_exact (from the sensor calibration),
 --   wb_set ("" | "busy" | "ok" | "ng"), wb_set_time, wb_unset (MWB chosen but not set yet),
 --   shutter ("AUTO" | "1/60"), shutter_index, shutter_count, shutter_ok (manual exposure possible),
---   exp_den (current exposure is 1/exp_den s), iso
+--   exp_den (current exposure is 1/exp_den s), iso,
+--   seq (recording), seq_busy (finishing), seq_frames, seq_elapsed, seq_mode, seq_fps,
+--   ael (exposure locked while recording; the volume keys move it), ael_ev (that offset, EV),
+--   wb_lock (ATW held while recording)
 -- e (touch): type ("down" "move" "up" "cancel"), x y, dx dy (from the down), dt
 
 local WHITE = 0xFFFFFFFF
@@ -46,6 +51,8 @@ local YELLOW = 0xFFFFD21F
 local last, shown_filter, filter_t, down = nil, nil, -10, nil
 local ev_drag_t = -10                 -- last time the exposure was dragged
 local menu_open, menu_sel = false, 1
+local HOLD = 0.4                      -- red button held this long: sequence instead of a photo
+local SEQ_RATES = { 2, 3, 4, 5, 6, 8, 10, 12, 15, 24 }   -- 24: "24P", the camera runs at 24 fps
 
 -- zoom presets sit on the lens sweet spots: the camera's widest (the
 -- ultrawide on a Pixel), 1x (main lens), 2x (the 48 MP sensor's lossless
@@ -106,9 +113,12 @@ end
 
 -- "EV +1.3": one decimal, built by hand (LuaJ's string.format is limited)
 local function ev_text(s)
-  local t = math.floor(math.abs(s.ev * s.ev_step) * 10 + 0.5)       -- tenths
-  if t == 0 then return "EV  0.0" end
-  return "EV " .. (s.ev > 0 and "+" or "-") .. math.floor(t / 10) .. "." .. (t % 10)
+  local v = s.ev * s.ev_step
+  if s.ael then v = v + s.ael_ev end                                 -- recording: locked + volume keys
+  local t = math.floor(math.abs(v) * 10 + 0.5)                       -- tenths
+  local name = s.ael and "AEL" or "EV "
+  if t == 0 then return name .. " 0.0" end
+  return name .. (v > 0 and "+" or "-") .. math.floor(t / 10) .. "." .. (t % 10)
 end
 
 -- exposure step under screen x on the dial
@@ -124,7 +134,7 @@ local function dial(s, D, d, xl)
     ui.osd("EV --", xl, D.y, d, DIM); return
   end
   local active = s.time - ev_drag_t < 1.2
-  local col = active and 0xFFFFE27A or WHITE
+  local col = s.ael and YELLOW or active and 0xFFFFE27A or WHITE
   ui.osd(ev_text(s), xl, D.y, d, col)
   local y = D.y + 3.5 * d
   ui.line(D.x, y, D.x + D.w, y, 0.3 * d, 0xFF777777)
@@ -135,7 +145,9 @@ local function dial(s, D, d, xl)
     local h = whole and 2.2 * d or 0.9 * d
     ui.line(x, y - h, x, y + h, (whole and 0.45 or 0.3) * d, whole and WHITE or 0xFF999999)
   end
-  local mx = D.x + D.w * (s.ev - s.ev_min) / n
+  local ev = s.ev
+  if s.ael then ev = math.max(s.ev_min, math.min(s.ev_max, s.ev + s.ael_ev / s.ev_step)) end
+  local mx = D.x + D.w * (ev - s.ev_min) / n
   ui.circle(mx, y, 1.6 * d, col)
 end
 
@@ -185,6 +197,15 @@ local MENU = {
                      function(s, k) cam.white_set() end },
   { "SHUTTER",       function(s) return s.shutter_ok and s.shutter or "AUTO ONLY" end,
                      function(s, k) cam.setting("shutter", (s.shutter_index + k) % (s.shutter_count + 1)) end },
+  { "SEQ MODE",      function(s) return s.seq_mode end,
+                     function(s, k) cam.setting("seq_mode", s.seq_mode == "PHOTO" and "VIDEO" or "PHOTO") end },
+  { "SEQ RATE",      function(s) return s.seq_fps == 24 and "24P" or s.seq_fps .. " FPS" end,
+                     function(s, k)
+                       local i = 1
+                       for j, r in ipairs(SEQ_RATES) do if r <= s.seq_fps then i = j end end
+                       i = math.max(1, math.min(#SEQ_RATES, i + k))
+                       cam.setting("seq_fps", SEQ_RATES[i])
+                     end },
   { "EXIT" },
 }
 -- menu geometry inside the picture rectangle
@@ -262,14 +283,14 @@ function draw(s)
   local xl, xr = 4 * u, s.w - 4 * u
 
   -- top bar, bottom-aligned to the picture
-  local auto = s.shutter == "AUTO"                      -- values the camera chose: grey
+  local auto = s.shutter == "AUTO" and not s.ael         -- values the camera chose: grey
   if s.iso > 0 then ui.osd("ISO" .. s.iso, xl, yt - line, d, auto and DIM or WHITE) end
   if s.exp_den > 0 then ui.osd("1/" .. s.exp_den, s.w / 2, yt - line, d, auto and DIM or WHITE, "center") end
   local M = L.menu_btn
   ui.rrect(M.x, M.y, M.w, M.h, d, menu_open and 0xFFFFFFFF or 0x40FFFFFF)
   ui.osd("MENU", M.x + 2 * d, yt - line, d, menu_open and 0xFF000000 or WHITE, "left", menu_open and 0 or nil)
   ui.osd(zoom_text(s), xl, yt, d)
-  ui.osd(s.wb_cal and "WB CAL" or s.wb, s.w / 2, yt, d, (s.wb_mode == "manual" and s.wb_unset) and YELLOW or WHITE, "center")
+  ui.osd(s.wb_cal and "WB CAL" or s.wb_lock and s.wb .. " LOCK" or s.wb, s.w / 2, yt, d, (s.wb_mode == "manual" and s.wb_unset) and YELLOW or WHITE, "center")
 
   -- under the picture: scene file (the look), position, focus
   local yb = p.y + p.h + 3 * d
@@ -343,10 +364,31 @@ function draw(s)
            on and 0xFF000000 or WHITE, "center", on and 0 or nil)
   end
 
-  -- REC button
+  -- held long enough: a sequence
+  if down and down.shutter and not down.seq and s.time - down.t >= HOLD then
+    down.seq = true; cam.seq_start()
+  end
+  -- sequence: "REC 0042 6F" right of the second top row, blinking dot
+  if s.seq then
+    local txt = "REC " .. pad(s.seq_frames, 4)
+    local tw = ui.osd_width(txt, d)
+    if math.floor(s.time * 2) % 2 == 0 then ui.circle(xr - tw - 5 * d, yt + 3.5 * d, 3 * d, RED) end
+    ui.osd(txt, xr, yt, d, WHITE, "right")
+  elseif s.seq_busy then
+    if math.floor(s.time * 3) % 2 == 0 then ui.osd("SAVE", xr, yt, d, WHITE, "right") end
+  end
+
+  -- REC button (a square while a sequence runs)
   local sh = L.shutter
   ui.ring(sh.x, sh.y, sh.r, 1.0 * u, 0xFFDDDDDD)
-  ui.circle(sh.x, sh.y, sh.r - 2.2 * u, s.saving > 0 and 0xFF7A1418 or RED)
+  if s.seq then
+    local k = sh.r * 0.5
+    ui.rrect(sh.x - k, sh.y - k, 2 * k, 2 * k, 1.2 * u, RED)
+  elseif down and down.shutter then
+    ui.circle(sh.x, sh.y, sh.r - 3.2 * u, RED)                       -- pressed
+  else
+    ui.circle(sh.x, sh.y, sh.r - 2.2 * u, s.saving > 0 and 0xFF7A1418 or RED)
+  end
   if s.saving > 0 then ui.arc(sh.x, sh.y, sh.r + 2.2 * u, 0.7 * u, (s.time * 360) % 360, 90, WHITE) end
 
   -- PLAY (last photo) and WB buttons; their labels turn with the phone too
@@ -369,7 +411,10 @@ function touch(e)
   -- the dial's touch area: the ruler plus a finger's width around it
   local on_ruler = function(x, y) return y >= D.y - 4 * u and y <= D.y + D.h + 4 * u and x >= D.x - 3 * u and x <= D.x + D.w + 3 * u end
   local on_label = function(x, y) return y >= D.y - 4 * u and y <= D.y + D.h + 4 * u and x < D.x - 3 * u end
-  if e.type == "cancel" then down = nil; return end                 -- a pinch took over
+  if e.type == "cancel" then                                        -- a pinch took over
+    if down and down.seq then cam.seq_stop() end
+    down = nil; return
+  end
   if e.type == "down" then
     down = { x = e.x, y = e.y, mode = nil }
     local M = L.menu_btn
@@ -395,14 +440,19 @@ function touch(e)
         cam.zoom(c.z); down = nil; return
       end
     end
-    if s.ev_step > 0 and on_ruler(e.x, e.y) then                     -- dial: set where touched
+    if s.ev_step > 0 and on_ruler(e.x, e.y) and not s.seq then       -- dial: set where touched
       down.mode = "ev"; cam.set_ev(ev_at(s, D, e.x)); ev_drag_t = s.time
     end
-    if hit(L.shutter, e.x, e.y) then cam.shutter(); down = nil end   -- fire on press
+    if hit(L.shutter, e.x, e.y) then                                 -- tap: photo; hold: sequence
+      down.shutter = true; down.t = s.time
+    end
   elseif e.type == "move" and down and down.wb and (math.abs(e.dx) > 3 * u or math.abs(e.dy) > 3 * u) then
     down.wb = false                                                  -- moved: not a hold
   elseif e.type == "move" and down and down.mode == "ev" then
     cam.set_ev(ev_at(s, D, e.x)); ev_drag_t = s.time                 -- slide along the dial
+  elseif e.type == "up" and down and down.shutter then
+    if down.seq then cam.seq_stop() else cam.shutter() end
+    down = nil
   elseif e.type == "up" and down then
     if down.mode == "ev" or down.fired then
       -- dial gesture or white-balance hold ends: nothing else
@@ -416,7 +466,7 @@ function touch(e)
       elseif hit(L.play, e.x, e.y) then cam.view_last()
       elseif hit(L.af, e.x, e.y) then cam.focus()                     -- push auto: centre
       elseif hit(L.look, e.x, e.y) then cam.filter(1)
-      elseif on_label(e.x, e.y) then
+      elseif on_label(e.x, e.y) and not s.seq then
         cam.set_ev(0); ev_drag_t = s.time                            -- tap "EV": back to 0
       elseif e.x >= p.x and e.x <= p.x + p.w and e.y >= p.y and e.y <= p.y + p.h then
         cam.focus(e.x, e.y)                                          -- tap the picture

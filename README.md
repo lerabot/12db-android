@@ -19,9 +19,18 @@ layer (LuaJ) for the interface and settings. No native code.
 - Photos: 2000x1500 base -> look -> camcorder detail -> 2x upscale -> grain
   at output size (4000x3000), saved to Pictures/EtherCam.
 - White balance: ATW, P3200K, P5600K (from the camera maker's own presets,
-  fixed), MWB (tap the yellow box on something white). Per lens (main /
-  ultrawide).
-- Shutter: AUTO, 1/24, 1/60, 1/120 (shutter priority, ISO metered by the app).
+  fixed), MWB (tap the yellow box on something white). Kept per physical
+  sensor (main / ultrawide, as the camera reports it), restored after
+  leaving the app.
+- Shutter: AUTO, 1/24, 1/48, 1/60, 1/120 (shutter priority, ISO metered by
+  the app).
+- Sequences: hold the red button. SEQ MODE PHOTO (numbered JPEGs in
+  Pictures/EtherCam/SEQ_<time>/) or VIDEO (H.264 MP4 in Pictures/EtherCam/,
+  no sound), SEQ RATE 2-15 fps or 24P (the camera runs at exactly 24 fps).
+  1920x1440, upright as held; the look and the stills' grain (made at 2x and
+  averaged, so it matches the photos at the same viewing size) are rendered
+  on the GPU. While recording, exposure and ATW are locked, the volume keys
+  step the exposure by 1/3 EV (AEL), and a tap with a second finger refocuses.
 - Exposure dial (EV), zoom by pinch or presets (13/24/35/50/100 mm-equivalent
   on a Pixel: ultrawide, 1x, 35 mm, 2x lossless crop, 4x), tap to focus, AF.
 

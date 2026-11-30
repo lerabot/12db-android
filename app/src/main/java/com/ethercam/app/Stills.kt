@@ -79,16 +79,17 @@ object Stills {
         save(ctx, "ETHR_$stamp.jpg", { bmp -> out.compress(Bitmap.CompressFormat.JPEG, cfg.jpegQuality, bmp) }, onSaved)
         out.recycle()
         // the phone's own JPEG, untouched (config keep_original: calibration, tests)
-        if (cfg.keepOriginal) save(ctx, "ETHR_${stamp}_orig.jpg", { it.write(jpeg) }) {}
+        if (cfg.keepOriginal) save(ctx, "ETHR_${stamp}_orig.jpg", { it.write(jpeg) }, {})
     }
 
-    private fun save(ctx: Context, name: String, write: (java.io.OutputStream) -> Unit, onSaved: (Uri?) -> Unit) {
+    /** into Pictures/EtherCam[/sub] */
+    fun save(ctx: Context, name: String, write: (java.io.OutputStream) -> Unit, onSaved: (Uri?) -> Unit, sub: String? = null) {
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = ctx.contentResolver
             val v = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/EtherCam")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/EtherCam" + (sub?.let { "/$it" } ?: ""))
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
@@ -99,7 +100,7 @@ object Stills {
             onSaved(uri)
         } else {
             @Suppress("DEPRECATION")
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "EtherCam")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "EtherCam" + (sub?.let { "/$it" } ?: ""))
             dir.mkdirs()
             val f = File(dir, name)
             FileOutputStream(f).use { write(it) }
