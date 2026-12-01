@@ -22,7 +22,7 @@ Everything Play Console asks for, ready to paste. The build itself:
 
 | Section | Answer |
 |---|---|
-| Privacy policy | `https://github.com/lerabot/ethercam-android/blob/main/PRIVACY.md` |
+| Privacy policy | `https://github.com/lerabot/12db-android/blob/main/PRIVACY.md` |
 | Ads | No ads |
 | App access | All functionality available without special access |
 | Content rating | Questionnaire: category *Utility, Productivity, Communication or Other*; answer **No** to everything (no violence, user interaction, sharing, location, purchases) → rated Everyone / PEGI 3 |

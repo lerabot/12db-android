@@ -39,4 +39,4 @@ address with a new date.
 
 ## Contact
 
-Questions: open an issue at https://github.com/lerabot/ethercam-android/issues
+Questions: open an issue at https://github.com/lerabot/12db-android/issues
