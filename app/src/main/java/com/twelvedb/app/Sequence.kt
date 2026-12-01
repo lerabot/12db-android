@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import android.content.ContentValues
 import android.content.Context
@@ -31,8 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * A burst while the red button is held: the preview renderer hands over
  * frames that already have the look (WB trim, sat/con, LUT, detail) and the
  * stills' grain (made at 2x and averaged, fresh every frame) at `fps`. They become
- * either numbered JPEGs in Pictures/EtherCam/SEQ_<stamp>/ or one H.264 MP4
- * in Pictures/EtherCam/ (next to the photos) that plays at the capture rate.
+ * either numbered JPEGs in Pictures/12dB/SEQ_<stamp>/ or one H.264 MP4
+ * in Pictures/12dB/ (next to the photos) that plays at the capture rate.
  */
 class Sequence(
     private val ctx: Context,
@@ -67,7 +67,7 @@ class Sequence(
         Thread { Noise.table(grain) }.start()                    /* the GL thread will want it */
         repeat(3) { work.execute { if (video) toYuv(IntArray(w * h), w, h) else toArgbWarm() } }   /* JIT warm-up */
         if (video) order.execute {
-            try { avc = Avc(tmp, w, h, fps, hint) } catch (e: Exception) { Log.w("EtherCam", "encoder: $e") }
+            try { avc = Avc(tmp, w, h, fps, hint) } catch (e: Exception) { Log.w("12dB", "encoder: $e") }
         }
     }
 
@@ -113,12 +113,12 @@ class Sequence(
             work.execute {
                 try {
                     val bmp = Bitmap.createBitmap(pixels(), w, h, Bitmap.Config.ARGB_8888)
-                    Stills.save(ctx, "ETHR_${stamp}_%04d.jpg".format(n),
+                    Stills.save(ctx, "12dB_${stamp}_%04d.jpg".format(n),
                         { bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it) },
                         { uri -> if (n == 1) firstUri = uri }, sub = "SEQ_$stamp")
                     bmp.recycle()
                     done(true)
-                } catch (e: Exception) { Log.w("EtherCam", "sequence frame $n: $e"); done(false) }
+                } catch (e: Exception) { Log.w("12dB", "sequence frame $n: $e"); done(false) }
             }
             return
         }
@@ -128,7 +128,7 @@ class Sequence(
                 val f = yuv.get()
                 avc?.encode(f, ptsUs) ?: throw IllegalStateException("no encoder")
                 done(true)
-            } catch (e: Exception) { Log.w("EtherCam", "sequence frame $n: $e"); done(false) }
+            } catch (e: Exception) { Log.w("12dB", "sequence frame $n: $e"); done(false) }
         }
     }
 
@@ -141,11 +141,11 @@ class Sequence(
             if (video) {
                 try {
                     avc?.finish()
-                    if (avc != null) firstUri = publishVideo("ETHR_$stamp.mp4")
-                } catch (e: Exception) { Log.w("EtherCam", "sequence video: $e") }
+                    if (avc != null) firstUri = publishVideo("12dB_$stamp.mp4")
+                } catch (e: Exception) { Log.w("12dB", "sequence video: $e") }
                 tmp.delete()
             }
-            Log.i("EtherCam", "sequence $stamp: ${frames.get()} frames, ${dropped.get()} dropped, " +
+            Log.i("12dB", "sequence $stamp: ${frames.get()} frames, ${dropped.get()} dropped, " +
                 "${if (video) "video" else "photos"} ${w}x$h @ $fps fps, " +
                 "${if (frames.get() > 0) workNs.get() / frames.get() / 1_000_000 else 0} ms/frame latency")
             onDone(this)
@@ -179,7 +179,7 @@ class Sequence(
             val v = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, name)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "Pictures/EtherCam")   /* with the photos */
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Pictures/12dB")   /* with the photos */
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val uri = cr.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v) ?: return null
@@ -189,7 +189,7 @@ class Sequence(
             return uri
         }
         @Suppress("DEPRECATION")
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "EtherCam")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "12dB")
         dir.mkdirs()
         val f = File(dir, name)
         tmp.copyTo(f, overwrite = true)
@@ -228,7 +228,7 @@ class Sequence(
 
         fun encode(f: Yuv, ptsUs: Long) {
             val i = codec.dequeueInputBuffer(500_000)
-            if (i < 0) { Log.w("EtherCam", "encoder busy: frame dropped"); drain(false); return }
+            if (i < 0) { Log.w("12dB", "encoder busy: frame dropped"); drain(false); return }
             fill(codec.getInputImage(i)!!, f)
             codec.queueInputBuffer(i, 0, w * h * 3 / 2, ptsUs, 0)
             lastPts = ptsUs

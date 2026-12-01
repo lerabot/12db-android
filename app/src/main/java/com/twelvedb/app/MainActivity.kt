@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     private var wbIdx = 0
     private var firstConfig = true
     /* last look / white balance / exposure, restored at the next start */
-    private val prefs by lazy { getSharedPreferences("ethercam", MODE_PRIVATE) }
+    private val prefs by lazy { getSharedPreferences("12db", MODE_PRIVATE) }
     private fun remember() {
         if (!config.rememberLast) return
         prefs.edit()
@@ -99,6 +99,11 @@ class MainActivity : ComponentActivity() {
 
     private var shots = 0
     private var shotTime = -10.0
+    /* overlay redraw pacing: full display rate while something moves (touch,
+     * keys, shot, focus, white set, saving), else IDLE_FPS — redrawing the
+     * same OSD 60 times a second was a third of a CPU core for nothing */
+    private var lastInput = -10.0
+    private val IDLE_FPS = 15
     private var lastUri: Uri? = null
     private var lastMime = "image/jpeg"
 
@@ -123,7 +128,7 @@ class MainActivity : ComponentActivity() {
         if (exp > frameNs()) { iso0 *= exp.toFloat() / frameNs(); exp = frameNs() }   /* keep the frame rate */
         val (lo, hi) = isoRange()
         recLock = exp to iso0.coerceIn(lo, hi); recEv = 0f
-        android.util.Log.i("EtherCam", "exposure locked: 1/${Math.round(1e9 / exp)} ISO ${Math.round(iso0)}")
+        android.util.Log.i("12dB", "exposure locked: 1/${Math.round(1e9 / exp)} ISO ${Math.round(iso0)}")
         applyOptions()
     }
     private fun stepExposure(d: Int) {
@@ -153,7 +158,7 @@ class MainActivity : ComponentActivity() {
         if (!seqVideo || k % 2 == 1) { turns = k; hint = 0 }
         else { turns = k + 1; hint = 90 }                      /* encoders want landscape: the player turns it back */
         val (w, h) = if (turns % 2 == 1) lw to lh else lh to lw
-        if (is24p()) android.util.Log.i("EtherCam", "24p: camera fps range ${fps24()}")
+        if (is24p()) android.util.Log.i("12dB", "24p: camera fps range ${fps24()}")
         val sq = Sequence(this, seqVideo, seqFps, w, h, turns, hint,
             /* H.264 smooths some fine grain away: VIDEO gets a little more */
             Math.round(look.grain * grainScale() * (if (seqVideo) VIDEO_GRAIN else 1f)).coerceIn(0, 60),
@@ -165,7 +170,7 @@ class MainActivity : ComponentActivity() {
         /* start once the locked exposure has settled and the GL side, grain
          * table and encoder are ready: no gaps at the head of the clip */
         main.postDelayed({ if (seq === sq) renderer.grab = sq }, 350L)
-        android.util.Log.i("EtherCam", "sequence start: ${if (seqVideo) "video" else "photos"} ${w}x$h turns=$turns hint=$hint @ $seqFps fps")
+        android.util.Log.i("12dB", "sequence start: ${if (seqVideo) "video" else "photos"} ${w}x$h turns=$turns hint=$hint @ $seqFps fps")
     }
     private fun seqStop() {
         val sq = seq ?: return
@@ -178,7 +183,8 @@ class MainActivity : ComponentActivity() {
                 seqFinishing.decrementAndGet()
                 done.firstUri?.let { lastUri = it; lastMime = if (done.video) "video/mp4" else "image/jpeg" }
                 val n = done.frames.get()
-                toast(if (n == 0) "sequence: nothing saved" else
+                /* no toast: it covers the picture; the top bar's SAVE says it's done */
+                android.util.Log.i("12dB", if (n == 0) "sequence: nothing saved" else
                     "${if (done.video) "video" else "sequence"}: $n frames" + (if (done.dropped.get() > 0) ", ${done.dropped.get()} skipped" else ""))
             }
         }
@@ -394,7 +400,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         if (result.frameNumber % 60 == 0L)       /* calibration check: what the ISP uses */
-                            android.util.Log.i("EtherCam", "frame awb=${result.get(CaptureResult.CONTROL_AWB_MODE)} " +
+                            android.util.Log.i("12dB", "frame awb=${result.get(CaptureResult.CONTROL_AWB_MODE)} " +
                                 "phys=${if (Build.VERSION.SDK_INT >= 29) result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) else "-"} zoom=${result.get(CaptureResult.CONTROL_ZOOM_RATIO)} " +
                                 "gains=${result.get(CaptureResult.COLOR_CORRECTION_GAINS)} exp=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} iso=${result.get(CaptureResult.SENSOR_SENSITIVITY)}")
                     }
@@ -466,7 +472,7 @@ class MainActivity : ComponentActivity() {
                     val f = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 1f
                     w / f
                 }
-                android.util.Log.i("EtherCam", "physical sensors $ids, ultrawide $uwPhys")
+                android.util.Log.i("12dB", "physical sensors $ids, ultrawide $uwPhys")
             }
             // v1.2 filed the white by zoom, but the sensor could still be the
             // ultrawide at 1x: drop what may sit under the wrong lens (once)
@@ -480,7 +486,7 @@ class MainActivity : ComponentActivity() {
             for (k in listOf("inc", "day")) if (!prefs.contains("wbref_${k}_${id}_main") && prefs.contains("wbref_${k}_$id"))
                 prefs.edit().putString("wbref_${k}_${id}_main", prefs.getString("wbref_${k}_$id", "")).apply()
             /* presets + white set load once the zoom is known (setZoom -> onLensMaybeChanged) */
-        } catch (e: Exception) { android.util.Log.w("EtherCam", "calibration: $e") }
+        } catch (e: Exception) { android.util.Log.w("12dB", "calibration: $e") }
     }
 
     /** this lens's presets and white set; reads the presets if never seen */
@@ -488,9 +494,9 @@ class MainActivity : ComponentActivity() {
         val k = lensKey(); curLens = k
         wbInc = loadRef("inc_$k"); wbDay = loadRef("day_$k")
         mwbUnset = !prefs.contains("mwb_${k}_r")
-        mwbTrim = floatArrayOf(prefs.getFloat("mwb_${k}_r", 1f), prefs.getFloat("mwb_${k}_g", 1f), prefs.getFloat("mwb_${k}_b", 1f))
+        mwbTrim = keepLuma(floatArrayOf(prefs.getFloat("mwb_${k}_r", 1f), prefs.getFloat("mwb_${k}_g", 1f), prefs.getFloat("mwb_${k}_b", 1f)))
         val missing = (wbInc == null || wbDay == null) && manualPost()
-        android.util.Log.i("EtherCam", "lens $k: presets ${if (missing) "reading" else "cached"}, white ${if (mwbUnset) "unset" else "set"}")
+        android.util.Log.i("12dB", "lens $k: presets ${if (missing) "reading" else "cached"}, white ${if (mwbUnset) "unset" else "set"}")
         when {
             !missing -> applyOptions()
             k.endsWith("_uw") && loadRef("inc_${logicalId}_main") != null && !uwCalTried -> calibrateUw()
@@ -498,7 +504,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun onPhysChanged(ph: String) {
-        android.util.Log.i("EtherCam", "sensor now $ph (zoom $zoomRatio)")
+        android.util.Log.i("12dB", "sensor now $ph (zoom $zoomRatio)")
         if (nudging && ph != uwPhys) { nudging = false; applyOptions() }
         onLensMaybeChanged()
     }
@@ -510,7 +516,7 @@ class MainActivity : ComponentActivity() {
         main.postDelayed({
             if (nudging) {
                 nudging = false; nudgeFailTime = now(); applyOptions()
-                android.util.Log.i("EtherCam", "lens nudge: still on the ultrawide")
+                android.util.Log.i("12dB", "lens nudge: still on the ultrawide")
             }
         }, 1500)
     }
@@ -537,7 +543,7 @@ class MainActivity : ComponentActivity() {
                     fun scale(r: WbRef, a: WbRef, b: WbRef) = WbRef(r.r * a.r / b.r, r.b * a.b / b.b, a.ccm)
                     val inc = scale(ref[0], got[0]!!, got[2]!!); val day = scale(ref[1], got[1]!!, got[3]!!)
                     saveRef("inc_$uwKey", inc); saveRef("day_$uwKey", day)
-                    android.util.Log.i("EtherCam", "uw presets: inc=${inc.r},${inc.b} day=${day.r},${day.b} " +
+                    android.util.Log.i("12dB", "uw presets: inc=${inc.r},${inc.b} day=${day.r},${day.b} " +
                         "(uw now ${got[0]!!.r},${got[0]!!.b} / ${got[1]!!.r},${got[1]!!.b}; main now ${got[2]!!.r},${got[2]!!.b} / ${got[3]!!.r},${got[3]!!.b})")
                 }
                 wbCal = 0; setZoom(z0); curLens = ""; onLensMaybeChanged()
@@ -590,7 +596,7 @@ class MainActivity : ComponentActivity() {
                 grab(CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT)?.let { wbDay = it; saveRef("day_$id", it) }
                 wbCal = 0; applyOptions()
                 curLens = ""; onLensMaybeChanged()               /* lens may have changed meanwhile */
-                android.util.Log.i("EtherCam", "wb presets: inc=${wbInc?.let { "${it.r},${it.b}" }} day=${wbDay?.let { "${it.r},${it.b}" }}")
+                android.util.Log.i("12dB", "wb presets: inc=${wbInc?.let { "${it.r},${it.b}" }} day=${wbDay?.let { "${it.r},${it.b}" }}")
             }, 900)
         }, 900)
     }
@@ -672,7 +678,7 @@ class MainActivity : ComponentActivity() {
         }
         e.putString("shutter_list", now).apply()
         shutterIdx = remap(shutterIdx)
-        android.util.Log.i("EtherCam", "shutter list $old -> $now: saved choices moved")
+        android.util.Log.i("12dB", "shutter list $old -> $now: saved choices moved")
     }
     private fun is24p() = seqFps == 24
     /** 24-24 if the camera has it, else the narrowest range ending at 24 */
@@ -716,6 +722,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** scale WB gains so a neutral grey keeps its brightness: white balance
+     * moves colour, not exposure. (Earlier versions divided by the largest
+     * gain, darkening the picture by the strength of the cast; saved trims
+     * from then are rescaled here on load.) */
+    private fun keepLuma(g: FloatArray): FloatArray {
+        val n = 0.299f * g[0] + 0.587f * g[1] + 0.114f * g[2]
+        return if (n > 0f) FloatArray(3) { g[it] / n } else floatArrayOf(1f, 1f, 1f)
+    }
+
     /** manual white balance: make the centre of the picture neutral */
     private fun whiteSet() {
         if (wbMode() != "manual") return
@@ -724,15 +739,26 @@ class MainActivity : ComponentActivity() {
             val mx = c.max(); val mn = c.min()
             if (mx < 0.08f || mn > 0.97f || mn <= 0f) { wbSet = "ng"; wbSetTime = now(); return@measure }
             val y = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]
-            val g = FloatArray(3) { y / c[it] }
-            val top = g.max(); for (k in 0..2) g[k] /= top          // never above 1: no clipping
+            val g = keepLuma(FloatArray(3) { y / c[it] })         // colour only, same brightness
             mwbTrim = g; mwbUnset = false
             val k = lensKey()
             prefs.edit().putFloat("mwb_${k}_r", g[0]).putFloat("mwb_${k}_g", g[1]).putFloat("mwb_${k}_b", g[2]).apply()
             renderer.trim = activeTrim()
             wbSet = "ok"; wbSetTime = now(); mwbUnset = false
-            android.util.Log.i("EtherCam", "white set: centre ${c.toList()} -> trim ${g.toList()}")
+            android.util.Log.i("12dB", "white set: centre ${c.toList()} -> trim ${g.toList()}")
         }
+    }
+
+    /** manual white balance: forget this lens's white (back to plain 5600 K,
+     * the yellow box asks for a new one) */
+    private fun whiteReset() {
+        if (wbMode() != "manual") return
+        val k = lensKey()
+        prefs.edit().remove("mwb_${k}_r").remove("mwb_${k}_g").remove("mwb_${k}_b").apply()
+        mwbTrim = floatArrayOf(1f, 1f, 1f); mwbUnset = true
+        renderer.trim = activeTrim()
+        wbSet = ""; wbSetTime = -10.0
+        android.util.Log.i("12dB", "white reset: lens $k")
     }
 
     /** 35 mm-equivalent focal length of the camera at 1x (diagonal method) */
@@ -743,7 +769,7 @@ class MainActivity : ComponentActivity() {
         val sz = ci.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
         if (f == null || sz == null) 0f
         else (f * 43.27f / Math.hypot(sz.width.toDouble(), sz.height.toDouble()).toFloat()).also {
-            android.util.Log.i("EtherCam", "lens f=${f}mm sensor=${sz} -> ${it}mm equiv; zoom ${zoomRange()}")
+            android.util.Log.i("12dB", "lens f=${f}mm sensor=${sz} -> ${it}mm equiv; zoom ${zoomRange()}")
         }
     } catch (e: Exception) { 0f }
 
@@ -754,7 +780,7 @@ class MainActivity : ComponentActivity() {
     private fun restoreAfterReopen() {
         wbModes.indexOfFirst { it.first == prefs.getString("wb", null) }.let { if (it >= 0) wbIdx = it }
         val z = prefs.getFloat("zoom", zoomRatio)
-        android.util.Log.i("EtherCam", "camera reopened: zoom $z, wb ${wbModes.getOrNull(wbIdx)?.first}")
+        android.util.Log.i("12dB", "camera reopened: zoom $z, wb ${wbModes.getOrNull(wbIdx)?.first}")
         applyOptions()
         setZoom(z)
         curLens = ""; onLensMaybeChanged()                     /* reload this lens's white */
@@ -851,6 +877,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        lastInput = now(); overlay.invalidate()
         if (seq != null && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP)) {
             stepExposure(if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)   /* recording: exposure */
             return true
@@ -943,6 +970,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString("wb", wbModes.getOrNull(wbIdx)?.first).apply()
             applyOptions(); remember(); saveScene() })
         set("white_set", fn { whiteSet() })
+        set("white_reset", fn { whiteReset() })
         set("view_last", fn { viewLast() })
         set("seq_start", fn { seqStart() })
         set("seq_stop", fn { seqStop() })
@@ -1047,10 +1075,15 @@ class MainActivity : ComponentActivity() {
             renderer.rect = previewRect
             glView.requestRender()
         }
+        private val idleTick = Runnable { invalidate() }
         override fun onDraw(c: Canvas) {
             lua.draw(c, state(width, height))
             lua.error?.let { drawError(c, it) }
-            postInvalidateOnAnimation()
+            val t = now()
+            val busy = t - lastInput < 1.5 || t - shotTime < 1.0 || t - afTime < 1.5 ||
+                t - wbSetTime < 1.5 || saving.get() > 0 || wbSet == "busy"
+            removeCallbacks(idleTick)                           /* only ever one pending */
+            if (busy) postInvalidateOnAnimation() else postDelayed(idleTick, 1000L / IDLE_FPS)
         }
         private fun drawError(c: Canvas, msg: String) {
             val s = width / 32f
@@ -1099,6 +1132,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            lastInput = now(); invalidate()                     /* full rate while touched */
             if (e.actionMasked == MotionEvent.ACTION_DOWN) primaryId = e.getPointerId(0)
             if (seq != null && !recTouch && primaryId != -1) { recTouch = true; tapId = -1 }
             if (recTouch) { recordingTouch(e); return true }

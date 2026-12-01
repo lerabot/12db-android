@@ -1,4 +1,4 @@
--- EtherCam interface, styled after the Panasonic AG-DVX100A viewfinder OSD.
+-- 12dB interface, styled after the Panasonic AG-DVX100A viewfinder OSD.
 -- Restyle freely: save and the app reloads within a second.
 --
 -- draw(s) runs every frame, touch(e) on every touch.
@@ -22,6 +22,7 @@
 --   cam.setting("detail" | "coring" | "noise" | "chroma" | "contrast" | "ped", n)
 --   cam.setting("photo", "HD" | "SD")    (all of these, WB and shutter are saved per look)
 --   cam.setting("shutter", n)  (0 = auto, n = n-th preset)   cam.white_set()  (MWB: centre -> white)
+--   cam.white_reset()  (MWB: forget the white, the yellow box asks again)
 --   cam.focus()  (centre)  cam.focus(x, y)  (screen point: focus + exposure there)
 --   cam.view_last()  cam.toast("text")  cam.reset_scripts()  (restore shipped scripts)
 --   cam.seq_start()  cam.seq_stop()  (burst while the red button is held)
@@ -82,27 +83,32 @@ local function layout(s)
   local bottom = p.y + p.h
   local cy = math.min(bottom + (s.h - bottom) / 2 - 4 * u, s.h - 26 * u)
   local d = s.w / 200                                -- OSD size: ~33 characters across
-  local yt = p.y - 10 * d                            -- second row of the top bar
-  local mw = ui.osd_width("MENU", d)
+  local dt = d * 1.25                                -- top bar and EV: a bit larger
+  local yt = p.y - 10 * dt                           -- second row of the top bar
+  local mw = ui.osd_width("MENU", dt)
+  -- MWB: a RESET chip right of the white balance label
+  local ww = ui.osd_width(s.wb, dt)
+  local rw = ui.osd_width("RESET", dt * 0.65)
   return {
-    u = u, p = p, d = d, line = 10 * d, yt = yt,
-    menu_btn = { x = s.w - 4 * u - mw - 2 * d, y = yt - 10 * d - 2 * d, w = mw + 4 * d, h = 11 * d },
+    u = u, p = p, d = d, dt = dt, line = 10 * dt, yt = yt,
+    menu_btn = { x = s.w - 4 * u - mw - 2 * dt, y = yt - 10 * dt - 2 * dt, w = mw + 4 * dt, h = 11 * dt },
+    wb_reset = { x = s.w / 2 + ww / 2 + 3 * dt, y = yt - 1 * dt, w = rw + 3 * dt, h = 9 * dt },   -- centred on the WB row
     -- top bar row 2: zoom | white balance | shutter (tap WB / shutter to cycle)
     -- top bar: row 1  ISO100 | 1/60 (centre, tap: shutter) | MENU
     --          row 2  Z49MM  | P5600K (centre, tap: white balance)
-    mid_w = ui.osd_width("P5600K", d) + 4 * u,
+    mid_w = ui.osd_width("P5600K", dt) + 4 * u,
     zoom_y  = cy + 16 * u,
     -- manual WB target: the centre 16% of the picture
     wbbox   = { x = p.x + p.w * 0.42, y = p.y + p.h * 0.42, w = p.w * 0.16, h = p.h * 0.16 },
     shutter = { x = s.w / 2, y = cy, r = 9.5 * u },
     play    = { x = 13 * u,  y = cy, r = 6.5 * u },
     wb      = { x = 30 * u,  y = cy, r = 6.5 * u },
-    af      = { x = 70 * u,  y = cy, r = 6.5 * u },
+    shtr    = { x = 70 * u,  y = cy, r = 6.5 * u },
     look    = { x = 87 * u,  y = cy, r = 6.5 * u },
     -- exposure dial: a ruler in the bar under the picture
     -- EV label left-aligned like the SCENE line, a short ruler right after it
-    dial    = { x = 4 * u + ui.osd_width("EV +0.0  ", d), y = bottom + 13 * d,
-                w = s.w - 4 * u - (4 * u + ui.osd_width("EV +0.0  ", d)) - 1.6 * d, h = 3 * u },
+    dial    = { x = 4 * u + ui.osd_width("EV +0.0  ", dt), y = bottom + 13 * d,
+                w = s.w - 4 * u - (4 * u + ui.osd_width("EV +0.0  ", dt)) - 2 * d, h = 3 * u },
   }
 end
 
@@ -129,26 +135,26 @@ end
 
 -- exposure dial: ruler from ev_min to ev_max, whole EVs long ticks, a
 -- marker on the current value; bright while being dragged
-local function dial(s, D, d, xl)
+local function dial(s, D, d, dt, xl)
   if s.ev_step <= 0 or s.ev_max <= s.ev_min then
-    ui.osd("EV --", xl, D.y, d, DIM); return
+    ui.osd("EV --", xl, D.y, dt, DIM); return
   end
   local active = s.time - ev_drag_t < 1.2
   local col = s.ael and YELLOW or active and 0xFFFFE27A or WHITE
-  ui.osd(ev_text(s), xl, D.y, d, col)
-  local y = D.y + 3.5 * d
-  ui.line(D.x, y, D.x + D.w, y, 0.3 * d, 0xFF777777)
+  ui.osd(ev_text(s), xl, D.y, dt, col)
+  local y = D.y + 3.5 * dt                                           -- level with the label
+  ui.line(D.x, y, D.x + D.w, y, 0.45 * d, 0xFF777777)
   local n = s.ev_max - s.ev_min
   for i = s.ev_min, s.ev_max do
     local x = D.x + D.w * (i - s.ev_min) / n
     local whole = math.abs(i * s.ev_step - math.floor(i * s.ev_step + 0.5)) < 0.01
-    local h = whole and 2.2 * d or 0.9 * d
-    ui.line(x, y - h, x, y + h, (whole and 0.45 or 0.3) * d, whole and WHITE or 0xFF999999)
+    local h = whole and 2.8 * d or 1.2 * d
+    ui.line(x, y - h, x, y + h, (whole and 0.6 or 0.4) * d, whole and WHITE or 0xFF999999)
   end
   local ev = s.ev
   if s.ael then ev = math.max(s.ev_min, math.min(s.ev_max, s.ev + s.ael_ev / s.ev_step)) end
   local mx = D.x + D.w * (ev - s.ev_min) / n
-  ui.circle(mx, y, 1.6 * d, col)
+  ui.circle(mx, y, 2.0 * d, col)
 end
 
 local function zoom_label(s, z)
@@ -279,18 +285,23 @@ function draw(s)
   end
 
   -- all text lives in the black bars, the picture stays clean
-  local d, line, yt = L.d, L.line, L.yt
+  local d, dt, line, yt = L.d, L.dt, L.line, L.yt
   local xl, xr = 4 * u, s.w - 4 * u
 
   -- top bar, bottom-aligned to the picture
   local auto = s.shutter == "AUTO" and not s.ael         -- values the camera chose: grey
-  if s.iso > 0 then ui.osd("ISO" .. s.iso, xl, yt - line, d, auto and DIM or WHITE) end
-  if s.exp_den > 0 then ui.osd("1/" .. s.exp_den, s.w / 2, yt - line, d, auto and DIM or WHITE, "center") end
+  if s.iso > 0 then ui.osd("ISO" .. s.iso, xl, yt - line, dt, auto and DIM or WHITE) end
+  if s.exp_den > 0 then ui.osd("1/" .. s.exp_den, s.w / 2, yt - line, dt, auto and DIM or WHITE, "center") end
   local M = L.menu_btn
-  ui.rrect(M.x, M.y, M.w, M.h, d, menu_open and 0xFFFFFFFF or 0x40FFFFFF)
-  ui.osd("MENU", M.x + 2 * d, yt - line, d, menu_open and 0xFF000000 or WHITE, "left", menu_open and 0 or nil)
-  ui.osd(zoom_text(s), xl, yt, d)
-  ui.osd(s.wb_cal and "WB CAL" or s.wb_lock and s.wb .. " LOCK" or s.wb, s.w / 2, yt, d, (s.wb_mode == "manual" and s.wb_unset) and YELLOW or WHITE, "center")
+  ui.rrect(M.x, M.y, M.w, M.h, dt, menu_open and 0xFFFFFFFF or 0x40FFFFFF)
+  ui.osd("MENU", M.x + 2 * dt, yt - line, dt, menu_open and 0xFF000000 or WHITE, "left", menu_open and 0 or nil)
+  ui.osd(zoom_text(s), xl, yt, dt)
+  ui.osd(s.wb_cal and "WB CAL" or s.wb_lock and s.wb .. " LOCK" or s.wb, s.w / 2, yt, dt, (s.wb_mode == "manual" and s.wb_unset) and YELLOW or WHITE, "center")
+  if s.wb_mode == "manual" and not s.wb_cal and not s.wb_lock then  -- RESET chip (dim: nothing set)
+    local R, rd = L.wb_reset, dt * 0.65
+    ui.rrect(R.x, R.y, R.w, R.h, dt, 0x40FFFFFF)
+    ui.osd("RESET", R.x + R.w / 2, R.y + R.h / 2 - 3.5 * rd, rd, s.wb_unset and DIM or WHITE, "center")
+  end
 
   -- under the picture: scene file (the look), position, focus
   local yb = p.y + p.h + 3 * d
@@ -308,7 +319,7 @@ function draw(s)
   if s.af == "busy" then ui.osd("AF", afx, yb, d, WHITE, "right")
   elseif s.af == "ok" and fa < 2 then ui.osd("AF OK", afx, yb, d, WHITE, "right")
   elseif s.af == "fail" and fa < 2 then ui.osd("AF NG", afx, yb, d, RED, "right") end
-  dial(s, L.dial, d, xl)
+  dial(s, L.dial, d, dt, xl)
 
   -- focus bracket: blinks while focusing, then white (locked) or red (no lock)
   local fa = s.time - s.af_time
@@ -371,11 +382,11 @@ function draw(s)
   -- sequence: "REC 0042 6F" right of the second top row, blinking dot
   if s.seq then
     local txt = "REC " .. pad(s.seq_frames, 4)
-    local tw = ui.osd_width(txt, d)
-    if math.floor(s.time * 2) % 2 == 0 then ui.circle(xr - tw - 5 * d, yt + 3.5 * d, 3 * d, RED) end
-    ui.osd(txt, xr, yt, d, WHITE, "right")
+    local tw = ui.osd_width(txt, dt)
+    if math.floor(s.time * 2) % 2 == 0 then ui.circle(xr - tw - 5 * dt, yt + 3.5 * dt, 3 * dt, RED) end
+    ui.osd(txt, xr, yt, dt, WHITE, "right")
   elseif s.seq_busy then
-    if math.floor(s.time * 3) % 2 == 0 then ui.osd("SAVE", xr, yt, d, WHITE, "right") end
+    if math.floor(s.time * 3) % 2 == 0 then ui.osd("SAVE", xr, yt, dt, WHITE, "right") end
   end
 
   -- REC button (a square while a sequence runs)
@@ -391,10 +402,10 @@ function draw(s)
   end
   if s.saving > 0 then ui.arc(sh.x, sh.y, sh.r + 2.2 * u, 0.7 * u, (s.time * 360) % 360, 90, WHITE) end
 
-  -- PLAY (last photo) and WB buttons; their labels turn with the phone too
+  -- PLAY (last photo), WB, SHTR (shutter speed) and LOOK buttons; their labels turn with the phone too
   local bd = u * 0.42
   for _, b in ipairs{ { L.play, "PLAY", s.has_photo and WHITE or DIM }, { L.wb, "WB", WHITE },
-                      { L.af, "AF", WHITE }, { L.look, "LOOK", WHITE } } do
+                      { L.shtr, "SHTR", s.shutter_ok and WHITE or DIM }, { L.look, "LOOK", WHITE } } do
     local c = b[1]
     ui.ring(c.x, c.y, c.r, 0.4 * u, 0xFF777777)
     ui.push(c.x, c.y, -s.rot)
@@ -425,9 +436,14 @@ function touch(e)
     if menu_open and e.x >= p.x and e.x <= p.x + p.w and e.y >= p.y and e.y <= p.y + p.h then
       menu_touch(s, L, e.x, e.y); down = nil; return
     end
+    local R = L.wb_reset
+    if s.wb_mode == "manual" and not s.wb_lock and e.x >= R.x - u and e.x <= R.x + R.w + 2 * u
+       and e.y >= R.y - 2 * u and e.y <= R.y + R.h + 2 * u then
+      cam.white_reset(); down = nil; return                          -- MWB: RESET
+    end
     local yt, mid = L.yt, math.abs(e.x - s.w / 2) <= L.mid_w / 2
-    if mid and e.y >= yt - 3 * L.d and e.y <= yt + 9 * L.d then cam.wb(1); down = nil; return end   -- WB
-    if mid and e.y >= yt - L.line - 3 * L.d and e.y < yt - 3 * L.d and s.shutter_ok then             -- shutter
+    if mid and e.y >= yt - 3 * L.dt and e.y <= yt + 9 * L.dt then cam.wb(1); down = nil; return end   -- WB
+    if mid and e.y >= yt - L.line - 3 * L.dt and e.y < yt - 3 * L.dt and s.shutter_ok then            -- shutter
       cam.setting("shutter", (s.shutter_index + 1) % (s.shutter_count + 1)); down = nil; return
     end
     local B = L.wbbox
@@ -464,7 +480,8 @@ function touch(e)
       if e.y >= yb - 3 * L.d and e.y <= yb + 9 * L.d then cam.filter(1)   -- tap it: next look
       elseif hit(L.wb, e.x, e.y) then cam.wb(1)
       elseif hit(L.play, e.x, e.y) then cam.view_last()
-      elseif hit(L.af, e.x, e.y) then cam.focus()                     -- push auto: centre
+      elseif hit(L.shtr, e.x, e.y) and s.shutter_ok then            -- next shutter speed
+        cam.setting("shutter", (s.shutter_index + 1) % (s.shutter_count + 1))
       elseif hit(L.look, e.x, e.y) then cam.filter(1)
       elseif on_label(e.x, e.y) and not s.seq then
         cam.set_ev(0); ev_drag_t = s.time                            -- tap "EV": back to 0

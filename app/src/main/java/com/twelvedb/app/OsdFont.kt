@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import android.graphics.Bitmap
 import android.graphics.Canvas

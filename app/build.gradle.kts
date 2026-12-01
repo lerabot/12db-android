@@ -1,20 +1,41 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+/* release signing: keystore.properties (git-ignored) points at the upload key;
+ * without it, release builds come out unsigned */
+val signing = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+
 android {
-    namespace = "com.ethercam.app"
-    compileSdk = 35
+    namespace = "com.twelvedb.app"
+    compileSdk = 36
     defaultConfig {
-        applicationId = "com.ethercam.app"
+        applicationId = "io.github.lerabot.twelvedb"
         minSdk = 21            // Android 5.0
-        targetSdk = 35
-        versionCode = 13
-        versionName = "1.3"
+        targetSdk = 36
+        versionCode = 14
+        versionName = "1.4"
+    }
+    signingConfigs {
+        if (signing.containsKey("storeFile")) create("upload") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfigs.findByName("upload")?.let { signingConfig = it }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

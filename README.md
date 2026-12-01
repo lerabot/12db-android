@@ -1,8 +1,8 @@
-# EtherCam for Android
+# +12dB for Android
 
-The EtherCam look — a pocket camera with a Panasonic DVX100 / upscaled-SD-video
+The 12dB look — a pocket camera with a Panasonic DVX100 / upscaled-SD-video
 aesthetic — as an Android app. Port of the EtherCam (OptoCam Zero based)
-Raspberry Pi firmware: same CineLike D / CineLike V / B&W curves, the same
+Raspberry Pi firmware: same CineL D / CineL V / B&W curves, the same
 camcorder "detail", 2x upscale and DVX-style video noise, and a viewfinder OSD
 in the spirit of the AG-DVX100A.
 
@@ -11,13 +11,13 @@ layer (LuaJ) for the interface and settings. No native code.
 
 ## Features
 
-- Looks (scene files F1-F3): CineLike D, CineLike V, B&W — firmware curves,
+- Looks (scene files F1-F3): CineL D, CineL V, B&W — firmware curves,
   value for value. Each look keeps its own settings.
 - Scene file menu: DETAIL LEVEL, DETAIL CORING, CHROMA LEVEL, CONTRAST,
   MASTER PED, NOISE LEVEL, PHOTO SIZE (HD 4000x3000 / SD 3280x2464),
   WHITE BAL, WHITE SET, SHUTTER.
 - Photos: 2000x1500 base -> look -> camcorder detail -> 2x upscale -> grain
-  at output size (4000x3000), saved to Pictures/EtherCam.
+  at output size (4000x3000), saved to Pictures/12dB.
 - White balance: ATW, P3200K, P5600K (from the camera maker's own presets,
   fixed), MWB (tap the yellow box on something white). Kept per physical
   sensor (main / ultrawide, as the camera reports it), restored after
@@ -25,7 +25,7 @@ layer (LuaJ) for the interface and settings. No native code.
 - Shutter: AUTO, 1/24, 1/48, 1/60, 1/120 (shutter priority, ISO metered by
   the app).
 - Sequences: hold the red button. SEQ MODE PHOTO (numbered JPEGs in
-  Pictures/EtherCam/SEQ_<time>/) or VIDEO (H.264 MP4 in Pictures/EtherCam/,
+  Pictures/12dB/SEQ_<time>/) or VIDEO (H.264 MP4 in Pictures/12dB/,
   no sound), SEQ RATE 2-15 fps or 24P (the camera runs at exactly 24 fps).
   1920x1440, upright as held; the look and the stills' grain (made at 2x and
   averaged, so it matches the photos at the same viewing size) are rendered
@@ -38,7 +38,7 @@ layer (LuaJ) for the interface and settings. No native code.
 
 `config.lua` (looks, white balance list, shutter presets, capture size) and
 `ui.lua` (the whole interface) live on the phone in
-`Android/data/com.ethercam.app/files/lua/` and reload within a second of being
+`Android/data/com.twelvedb.app/files/lua/` and reload within a second of being
 saved. A broken script never stops the camera: the last good one keeps running
 and the error shows on screen. See the comments at the top of each file for
 the `ui.*` drawing API and the `cam.*` actions.

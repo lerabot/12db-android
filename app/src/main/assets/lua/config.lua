@@ -1,7 +1,7 @@
--- EtherCam settings and looks.
+-- 12dB settings and looks.
 --
 -- Edit this file on the phone, save, and the app reloads it within a second.
--- It lives in  Android/data/com.ethercam.app/files/lua/config.lua
+-- It lives in  Android/data/com.twelvedb.app/files/lua/config.lua
 -- (from a PC:  adb pull / adb push  that path). If something is wrong the app
 -- keeps the last good version and shows the error at the bottom of the
 -- screen; tap the error to dismiss it.
@@ -97,10 +97,10 @@ local et = curve{{0,30},{64,78},{128,128},{192,172},{255,215}}
 
 local library = {
   -- Panasonic DVX100-inspired. D: flat, lifted blacks, long highlight knee.
-  { name = "CineLike D", lut = tinted(cd, 1.01, 1.00, 0.98), sat = 0.8, con = 0.9,
+  { name = "CineL D", lut = tinted(cd, 1.01, 1.00, 0.98), sat = 0.8, con = 0.9,
     grain = 18, noise = "video" },
   -- V: contrasty S curve, warmer and fuller.
-  { name = "CineLike V", lut = tinted(cv, 1.03, 1.01, 0.95), grain = 20, noise = "video" },
+  { name = "CineL V", lut = tinted(cv, 1.03, 1.01, 0.95), grain = 20, noise = "video" },
   { name = "Film Standard", lut = tinted(fs, 0.95, 1.02, 1.08), sat = 0.85, grain = 18 },
   { name = "Punch", sat = 1.3, bri = -0.05, grain = 22,
     lut = function(i)   -- blue lifted in the shadows
@@ -132,7 +132,7 @@ local library = {
 -- Looks the camera shows, in this order (like the Pi camera's filters.txt).
 -- Add any name from the library above to bring it back. The first is the
 -- startup look unless default_filter says otherwise.
-M.show = { "CineLike D", "CineLike V", "B&W" }
+M.show = { "CineL D", "CineL V", "B&W" }
 M.default_filter = 1
 
 M.filters = {}

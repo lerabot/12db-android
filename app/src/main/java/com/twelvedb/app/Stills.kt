@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import android.content.ContentValues
 import android.content.Context
@@ -17,7 +17,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * The EtherCam still pipeline, as the firmware does it: a small capture
+ * The 12dB still pipeline, as the firmware does it: a small capture
  * (default 1640x1232, the Pi's binned size), the look at that size, then a
  * 2x upscale with grain added at the output size — finer than the image
  * detail, the upscaled-SD-video look.
@@ -76,20 +76,20 @@ object Stills {
             out = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
         }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        save(ctx, "ETHR_$stamp.jpg", { bmp -> out.compress(Bitmap.CompressFormat.JPEG, cfg.jpegQuality, bmp) }, onSaved)
+        save(ctx, "12dB_$stamp.jpg", { bmp -> out.compress(Bitmap.CompressFormat.JPEG, cfg.jpegQuality, bmp) }, onSaved)
         out.recycle()
         // the phone's own JPEG, untouched (config keep_original: calibration, tests)
-        if (cfg.keepOriginal) save(ctx, "ETHR_${stamp}_orig.jpg", { it.write(jpeg) }, {})
+        if (cfg.keepOriginal) save(ctx, "12dB_${stamp}_orig.jpg", { it.write(jpeg) }, {})
     }
 
-    /** into Pictures/EtherCam[/sub] */
+    /** into Pictures/12dB[/sub] */
     fun save(ctx: Context, name: String, write: (java.io.OutputStream) -> Unit, onSaved: (Uri?) -> Unit, sub: String? = null) {
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = ctx.contentResolver
             val v = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/EtherCam" + (sub?.let { "/$it" } ?: ""))
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/12dB" + (sub?.let { "/$it" } ?: ""))
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
@@ -100,7 +100,7 @@ object Stills {
             onSaved(uri)
         } else {
             @Suppress("DEPRECATION")
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "EtherCam" + (sub?.let { "/$it" } ?: ""))
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "12dB" + (sub?.let { "/$it" } ?: ""))
             dir.mkdirs()
             val f = File(dir, name)
             FileOutputStream(f).use { write(it) }

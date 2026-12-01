@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import android.content.Context
 import android.graphics.Canvas
@@ -16,7 +16,7 @@ import java.io.File
 
 /**
  * Runs config.lua and ui.lua from the app's files folder
- * (Android/data/com.ethercam.app/files/lua/), seeded from the APK's assets
+ * (Android/data/com.twelvedb.app/files/lua/), seeded from the APK's assets
  * on first run. Edited scripts are picked up within a second. A broken
  * script never takes the camera down: the last good one keeps running and
  * the error is shown on screen.

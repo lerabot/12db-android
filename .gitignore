@@ -5,3 +5,9 @@ local.properties
 *.apk
 lua-phone/
 .kotlin/
+
+# release signing (never commit)
+keystore.properties
+*.jks
+*.keystore
+*.aab

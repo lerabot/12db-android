@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
@@ -98,7 +98,7 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
             rotation = if (info.hasCameraTransform()) when (info.targetRotation) {
                 Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0
             } else info.rotationDegrees
-            android.util.Log.i("EtherCam", "preview ${req.resolution} rotationDegrees=${info.rotationDegrees} " +
+            android.util.Log.i("12dB", "preview ${req.resolution} rotationDegrees=${info.rotationDegrees} " +
                 "cameraTransform=${info.hasCameraTransform()} target=${info.targetRotation} -> $rotation")
             view.requestRender()
         }

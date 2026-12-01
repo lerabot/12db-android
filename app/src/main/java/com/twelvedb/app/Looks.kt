@@ -1,4 +1,4 @@
-package com.ethercam.app
+package com.twelvedb.app
 
 import org.luaj.vm2.LuaValue
 import java.util.Random
@@ -152,7 +152,7 @@ object LookMath {
 /**
  * The firmware's grain, exactly: a fixed-seed 1024x1024 table of uniform
  * integers in [-I, I], read at random offsets. Film grain adds the same value
- * to R, G and B; video noise (CineLike, DVX100-style) adds luma noise plus a
+ * to R, G and B; video noise (CineL, camcorder-style) adds luma noise plus a
  * quarter-strength per-channel chroma speckle, weighted to the shadows.
  */
 class Noise(private val intensity: Int, private val video: Boolean) {
