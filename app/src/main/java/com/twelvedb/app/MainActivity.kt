@@ -227,7 +227,11 @@ class MainActivity : ComponentActivity() {
     /** load the current look's scene file; a look never set up keeps the current values */
     private fun loadScene() {
         val name = looks.getOrNull(filterIdx)?.name ?: return
-        val f = prefs.getString(sceneKey(name), null)?.split(",") ?: run { saveScene(); return }
+        /* first visit to this look: it starts from the current settings, but
+         * the look itself must still be applied (it wasn't, so the picture
+         * kept the previous look until the second time round) */
+        val f = prefs.getString(sceneKey(name), null)?.split(",")
+            ?: run { saveScene(); applyLook(); applyOptions(); return }
         fun i(k: Int, d: Int) = f.getOrNull(k)?.toIntOrNull() ?: d
         detailLevel = i(0, detailLevel).coerceIn(-4, 4); coringLevel = i(1, coringLevel).coerceIn(0, 8)
         noiseLevel = i(2, noiseLevel).coerceIn(-4, 4); chromaLevel = i(3, 0).coerceIn(-7, 7)

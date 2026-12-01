@@ -107,7 +107,10 @@ local function layout(s)
     look    = { x = 87 * u,  y = cy, r = 6.5 * u },
     -- exposure dial: a ruler in the bar under the picture
     -- EV label left-aligned like the SCENE line, a short ruler right after it
-    dial    = { x = 4 * u + ui.osd_width("EV +0.0  ", dt), y = bottom + 13 * d,
+    -- the EV row sits centred between the SCENE line (bottom + 3d, 7d tall)
+    -- and the top of the red button's ring
+    dial    = { x = 4 * u + ui.osd_width("EV +0.0  ", dt),
+                y = ((bottom + 10 * d) + (cy - 10 * u)) / 2 - 3.5 * dt,
                 w = s.w - 4 * u - (4 * u + ui.osd_width("EV +0.0  ", dt)) - 2 * d, h = 3 * u },
   }
 end

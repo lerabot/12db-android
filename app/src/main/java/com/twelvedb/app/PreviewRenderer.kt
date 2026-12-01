@@ -78,8 +78,10 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
 
     @Volatile private var baseBri = 0f
     fun setLook(l: Look, bSat: Float, bCon: Float, bBri: Float = 0f) {
-        if (l !== look) lookDirty = true
-        look = l; baseSat = bSat; baseCon = bCon; baseBri = bBri; view.requestRender()
+        val changed = l !== look
+        look = l; baseSat = bSat; baseCon = bCon; baseBri = bBri
+        if (changed) lookDirty = true          /* after look: the GL side reads them the other way round */
+        view.requestRender()
     }
 
     /** CameraX asks for a surface (main thread) */
@@ -141,9 +143,12 @@ class PreviewRenderer(private val view: GLSurfaceView) : GLSurfaceView.Renderer 
         val tex = st ?: return
         try { tex.updateTexImage() } catch (e: Exception) { return }   /* not attached yet */
         tex.getTransformMatrix(stMatrix)
-        val l = look ?: return
-        if (lookDirty) {
-            lookDirty = false
+        /* dirty flag before the look (setLook writes them in the opposite
+         * order), so a switch landing mid-frame can't upload the old curve */
+        val dirty = lookDirty
+        if (dirty) lookDirty = false
+        val l = look ?: run { if (dirty) lookDirty = true; return }
+        if (dirty) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex)
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 256, 1, 0,
                 GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(l.lutBytes()))
